@@ -1,0 +1,59 @@
+name: Populate public CrossDesk web client
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  populate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upstream client
+        uses: actions/checkout@v4
+        with:
+          repository: kunkundi/crossdesk-web-client
+          ref: main
+          path: src
+
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          path: target
+          fetch-depth: 0
+
+      - name: Copy client and configure free signaling
+        run: |
+          rsync -a --exclude='.git' --exclude='.github' src/ target/
+          rm -rf target/.github
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('target/index.html')
+          s = p.read_text()
+          block = '''    <script>
+            window.CROSSDESK_CONFIG = {
+              signalingUrl: "wss://free.jdydhking.fun",
+              iceServers: [
+                { urls: ["stun:stun.miwifi.com:3478"] },
+                { urls: ["stun:stun.chat.bilibili.com:3478"] },
+                { urls: ["stun:stun.hitv.com:3478"] }
+              ]
+            };
+          </script>
+          '''
+          if 'window.CROSSDESK_CONFIG' not in s:
+              s = s.replace('    <script src="control.js?v=', block + '    <script src="control.js?v=', 1)
+          p.write_text(s)
+          m = Path('target/manifest.json')
+          if m.exists():
+              m.write_text(m.read_text().replace('"start_url": "/"', '"start_url": "./"'))
+          PY
+          touch target/.nojekyll
+          git -C target config user.name 'github-actions[bot]'
+          git -C target config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C target add -A
+          git -C target commit -m 'Populate CrossDesk web client for free entry'
+          git -C target push origin HEAD:main
